@@ -150,7 +150,9 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
 
     #% electircal power generation
     def gen_el_jt_rule(m,j,t):
-        if j not in m.j_chp or m.n_th_jt[j,t] != 0:
+        if j in m.j_gt:
+            return m.x_el_jt[j,t] == m.x_th_jt[j,t] * 0.1
+        elif j not in m.j_chp or m.n_th_jt[j,t] != 0:
             return m.x_el_jt[j,t] == m.x_th_jt[j,t] / m.n_th_jt[j,t] * m.n_el_j[j]
         else:
             return pe.Constraint.Skip
@@ -330,7 +332,7 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
                        sum([m.Cap_hs[hs] * m.OP_fix_hs[hs] for hs in m.j_hs])
 
         c_op_var = sum([m.x_th_jt[j,t]* m.OP_var_j[j] for j in m.j for t in m.t])
-        c_var= sum([m.mc_jt[j,t] * m.x_th_jt[j,t] for j in m.j for t in m.t])  #
+        c_var= sum([(m.mc_jt[j,t] * (0.1 if j in m.j_gt else 1.0)) * m.x_th_jt[j,t] for j in m.j for t in m.t])  #
 #        c_var_chp = sum([m.mc_jt[j,t] * m.x_th_jt[j,t] - m.sale_electricity_price_jt[j,t] * m.x_el_jt[j,t] for j in m.j_chp for t in m.t])
         c_var = c_var
         c_peak_el = 0.0#m.P_el_max*10000

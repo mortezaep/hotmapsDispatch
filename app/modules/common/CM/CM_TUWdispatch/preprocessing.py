@@ -34,6 +34,7 @@ def preprocessing(data, demand_f = 1, inv_flag = 0,selection=[[],[]]):
 
 
     j =         tec
+    print("j",j)
     j_hp =      [key for key in tec if key in data["categorize"]["heat pump"] ]
     j_pth =     [key for key in tec if key in data["categorize"]["Power To Heat"] ]
     j_st =      [key for key in tec if key in data["categorize"]["Solar Thermal"] ]
@@ -44,6 +45,7 @@ def preprocessing(data, demand_f = 1, inv_flag = 0,selection=[[],[]]):
     j_bp =      [key for key in tec if key in data["categorize"]["boiler"] ]
     j_wh =      [key for key in tec if key in data["categorize"]["Waste Heat"] ]
     j_gt =      [key for key in tec if key in data["categorize"]["Geo Thermal"] ]
+    print("j_gt",j_gt)
     j_air_heat_pump =   [key for key in tec if key in data["categorize"]["Heat Pump Air"] ]
     j_river_heat_pump = [key for key in tec if key in data["categorize"]["Heat Pump River Water"] ]
     j_wastewater_heat_pump = [key for key in tec if key in data["categorize"]["Heat Pump Wastewater"] ]
