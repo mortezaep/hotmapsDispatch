@@ -35,7 +35,7 @@ from bokeh.layouts import widgetbox,row,column,layout
 from bokeh.models import ColumnDataSource,TableColumn,DataTable,CustomJS,TextInput, Slider,NumberFormatter
 from bokeh.server.server import Server
 from bokeh.models.widgets import Panel, Tabs, Button,Div,Toggle,Select,CheckboxGroup
-import os,io,base64,pickle,datetime,json#,shutil
+import os,io,base64,pickle,datetime,json,shutil
 from bokeh.plotting import figure,output_file,save
 from bokeh.models import PanTool,WheelZoomTool,BoxZoomTool,ResetTool,SaveTool,HoverTool
 from functools import partial
@@ -859,6 +859,12 @@ def modify_doc(doc):
             inv_flag = True
             sel1 = list(range(heat_generator_table[sc][sub_sc].shape[0]))
             sel2 = list(range(heat_storage_table[sc][sub_sc].shape[0]))
+
+        print("\n\n***** DEBUG DATA BEFORE EXECUTE *****")
+        print(f"Data structure keys: {data.keys()}")
+        print(f"inv_flag: {inv_flag}")
+        print(f"selection: {selection}")
+        print("***** END DEBUG DATA *****\n\n")
             
         solutions,_message,_ = execute(data,inv_flag,[sel1,sel2])
         ok = False
@@ -1271,6 +1277,12 @@ def modify_doc(doc):
                     if selection[0] == []:
                         div_spinner.text = notify("""<p>Error: Please specify the technologies for the invesment model !!!<p><p>Mark Heat Generators by pressing "CTRL" + "left mouse"<p><p>Selection is marked yellow <p>""","red","Please specify the technologies for the invesment model !!!","red") 
                         return
+                    
+                print("\n\n***** DEBUG DATA BEFORE EXECUTE *****")
+                print(f"Data structure keys: {data.keys()}")
+                print(f"inv_flag: {inv_flag}")
+                print(f"selection: {selection}")
+                print("***** END DEBUG DATA *****\n\n")
                 solutions,_message,_ = execute(data,inv_flag,selection)
     
                 print('calculation done')
@@ -1362,6 +1374,23 @@ def modify_doc(doc):
                         </strong>
                         </div>
                         """
+                        # Add this code for automatic file saving
+                        # fixed_output_dir = os.path.join(os.path.expanduser("~"), "HotMapsOutput")
+                        fixed_output_dir = "\\\\Mac\\Home\\Downloads\\auto_results\\"
+                        if not os.path.exists(fixed_output_dir):
+                            os.makedirs(fixed_output_dir)
+
+                        # Copy the HTML file
+                        html_output_path = os.path.join(fixed_output_dir, "latest_output.html")
+                        shutil.copy2(path_download_html, html_output_path)
+
+                        # Copy the ZIP file
+                        zip_output_path = os.path.join(fixed_output_dir, "latest_output.zip")
+                        shutil.copy2(path_download_zip, zip_output_path)
+
+                        # Notify user about the automatic save
+                        print(f"Files automatically saved to: {fixed_output_dir}")
+                        
                         print("Calculation is Done !")
                         print("Render in Browser...")
         except Exception as e:
@@ -1563,6 +1592,127 @@ def modify_doc(doc):
         except Exception as e:
             print(str(e))
             div_spinner.text = notify("Fatal Error @ Update ", "red")
+
+    # def auto_load_excel(file_path="\\\\Mac\\Home\\Downloads\\rrr.xlsx"):"C:\Mac\Home\Documents\shared\trc.xlsx"
+    def auto_load_excel(file_path="\\\\Mac\\Home\\Documents\\shared\\fff.xlsx"):
+        """Automatically load an Excel file at startup, select all rows, set electricity price scales."""
+        try:
+            print(f'Auto loading Excel file: {file_path}')
+            div_spinner.text = load_text
+            
+            # Read the Excel file directly without using the file upload widget
+            excel_object = pd.ExcelFile(file_path)
+            
+            # Process the main heat generators data
+            data = excel_object.parse(sheet_name=sheets[0], index_col=0)
+            data2 = data[input_list].apply(pd.to_numeric, errors='ignore')
+            data2 = data2.fillna(0)
+            data2["index"] = data2.index
+            data_table.source.data.update(data2)
+
+            # Process prices data
+            data2 = excel_object.parse(sheet_name=sheets[1], index_col=0).apply(pd.to_numeric, errors='ignore')
+            data2 = data2.fillna(0)
+            data_table_prices.source.data.update(data2)
+
+            # Process general data
+            data2 = excel_object.parse(sheet_name='Data', index_col=0).apply(pd.to_numeric, errors='ignore')
+            data2 = data2.fillna(0)
+            data_table_data.source.data.update(data2)
+
+            # Process heat storage data
+            data2 = excel_object.parse(sheet_name=sheets[3]).apply(pd.to_numeric, errors='ignore')
+            data2 = data2.fillna(0).reset_index()
+            data_table_heat_storage.source.data.update(data2)
+
+            # Process energy carrier data
+            data2 = excel_object.parse(sheet_name='Energy Carrier', index_col=0)
+            data2 = data2.set_index(data2["name"])
+            del data2["name"]
+            for k in list(carrier_dict):
+                carrier_dict.pop(k,None)
+            for k, v in data2.to_dict()["carrier"].items():
+                carrier_dict[k] = v
+            
+            # Process profiles data
+            data3 = data[_elec].set_index(data.name)
+            for i in _elec:
+                external_data_map[i] = data3[i][~data3[i].isna()].to_dict()
+                
+            data2 = excel_object.parse(sheet_name='Default - External Data', index_col=0)
+            for i in external_data_map:
+                external_data_map[i]["Default"] = data2[i][0]
+                (c, y), fit_string = extract(data2[i][0])
+                offset, constant = find_FiT(fit_string)
+                constant = "" if type(constant) == str else constant
+                widgets[i]["select"].value = data_kwargs[i]["dic"][c] + "_" + str(y)
+                widgets[i]["offset"].value = str(offset)
+                widgets[i]["constant"].value = str(constant)
+                
+            for i, _dict in external_data_map.items():
+                for j, string in _dict.items():
+                    (c, y), fit_string = extract(string)
+                    if (c, y) == (0, 0):
+                        string = external_data_map[i]["Default"]
+                        (c, y), fit_string = extract(string)
+                    offset, constant = find_FiT(fit_string)
+                    if type(constant) == str:
+                        profile = data_kwargs[i]["data"][c, y] + offset
+                    else:
+                        profile = np.ones(8760) * constant + offset
+                    
+                    profile = profile.tolist()
+                    external_data[i][j] = profile
+                    for _j in list(external_data[i]):
+                        if _j != j:
+                            external_data[i].pop(_j)
+
+            # Select all rows in the heat generators table
+            heat_gen_row_count = len(data_table.source.data['name'])
+            if heat_gen_row_count > 0:
+                data_table.source.selected = {"1d": {"indices": list(range(heat_gen_row_count))}}
+                
+            # Select all rows in the heat storages table
+            heat_storage_row_count = len(data_table_heat_storage.source.data['name'])
+            if heat_storage_row_count > 0:
+                data_table_heat_storage.source.selected = {"1d": {"indices": list(range(heat_storage_row_count))}}
+            
+            # Set scale to 3 for both electricity price widgets
+            # widgets["Electricity price"]["scale"].value = 3.0
+            # widgets["Sale Electricity price"]["scale"].value = 3.0
+            
+            # Force callbacks to update data with new scale
+            args_callback(None, None, None)
+            
+            # Set the invest button to active WITHOUT triggering its callback
+            # We'll do this manually to avoid double-triggering
+            invest_button.active = False
+            
+            # Show notification that initial setup is complete
+            div_spinner.text = notify("Excel file auto-loaded successfully and ready to run", "green")
+            
+            # Use a longer delay to ensure everything is fully loaded before running
+            doc.add_timeout_callback(lambda: run_model_with_invest(), 3000)  # 3 second delay
+            
+            return True
+        except Exception as e:
+            print(f"Error auto-loading Excel file: {str(e)}")
+            div_spinner.text = notify(f"Error auto-loading Excel file: {str(e)}", "red")
+            return False
+
+    def run_model_with_invest():
+        """Function to run the model with the invest flag enabled."""
+        try:
+            # First ensure we're in invest mode (but don't trigger the callback)
+            invest_button.active = False 
+            
+            # Now run the model only once
+            run_callback()
+            
+            print("Automatically running model in invest mode")
+        except Exception as e:
+            print(f"Error auto-running model: {str(e)}")
+            div_spinner.text = notify(f"Error auto-running model: {str(e)}", "red")
 # =============================================================================
     def args_callback(attrname, old, new):
         _heat_generators= pd.DataFrame(data_table.source.data)[input_list].apply(pd.to_numeric, errors='ignore')
@@ -1636,7 +1786,8 @@ def modify_doc(doc):
 #        grid.children = [Div()] # XXX
 # =============================================================================
     def update_pmax(attrname, old, new):
-        pmax.value = str(round(max(widgets[_hd]["source"].data["y"]),2))
+        # pmax.value = str(round(max(widgets[_hd]["source"].data["y"]),2))
+        pmax.value = "10.0"
         _data1= pd.DataFrame(data_table.source.data)[input_list[1]].apply(pd.to_numeric, errors='ignore')
         _data1 = _data1.fillna(0)
        
@@ -2887,6 +3038,8 @@ def modify_doc(doc):
     
     doc.title="Dispatch Model"
     doc.add_root(l)
+
+    doc.add_next_tick_callback(lambda: auto_load_excel())
     
     
     return doc
@@ -2946,12 +3099,14 @@ def main(solver,openbrowser,port,num_procs=0):
     if openbrowser:
         server.io_loop.add_callback(view, f"{url}")
 
-    server.io_loop.start()     
+    server.io_loop.start()
+
+
 #%% PYTHON MAIN
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Run the HotMaps Dispatch Server')
     parser.add_argument('--solver', type=str,default="gurobi",help='specify which solver to use (i.e.: gurobi,glpk...')
-    parser.add_argument('--openbrowser', type=bool,default=False,help="specify if the web user interface should open automatically with your default browser, default is True")
+    parser.add_argument('--openbrowser', type=bool,default=True,help="specify if the web user interface should open automatically with your default browser, default is True")  # Changed default to True
     parser.add_argument('--port', type=int,default=-1,help="specify the port which should be open, default port is a random free port")
     args = parser.parse_args()
     print(f"Start HotMaps Dispatch Server using {args.solver.upper()}")

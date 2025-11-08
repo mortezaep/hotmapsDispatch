@@ -183,6 +183,10 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
                                           max(np.array([instance.x_th_jt[(j,t)]() / instance.n_th_jt[j,t] for j in instance.j_pth for t in instance.t]),default=0)]),
                   "Thermal Generation Mix":{j:sum([instance.x_th_jt[(j,t)]() for t in instance.t]) for j in instance.j}
                   }
+        print("Thermal Power Energymix \n")
+        print({j: {
+            "x_th_jt": sum([(instance.x_th_jt[(j,t)]()) * instance.x_th_jt[j,t]() for t in instance.t])
+        } for j in instance.j})
         solution["Final Energy"] = {j:[instance.x_th_jt[(j,t)]()/instance.n_th_jt[j,t] if instance.n_th_jt[j,t]>0 else 0 for t in instance.t] for j in instance.j}
         solution["Final Energy Mix"] = {j:sum(solution["Final Energy"][j]) for j in instance.j}
         solution["Total Final Energy"] = sum(solution["Final Energy Mix"].values())
@@ -208,10 +212,43 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
         solution["Mean Value Heat Price (with costs of existing power plants)"] =  c_tot_inv/sum([instance.demand_th_t[t] for t in instance.t])
         solution["Median Value Heat Price"] = np.median(np.array(solution["Heat Price"]))
         solution["Operational Cost"]= {j:(instance.Cap_j[j]() * instance.OP_fix_j[j] + sum(instance.x_th_jt[j,t]() * instance.OP_var_j[j]for t in instance.t))for j in instance.j}
+        print("Operational Cost (fixed opex + semi-fixed part of variable opex) \n")
+        print({j: {
+            "Cap": instance.Cap_j[j](),
+            "OPEX_fix": instance.OP_fix_j[j],
+            "OPEX_var": instance.OP_var_j[j],
+            "x_th_jt": sum(instance.x_th_jt[j,t]() for t in instance.t),
+            # "x_th_jt": {t: instance.x_th_jt[j,t]() for t in instance.t},
+            "Operational Cost": instance.Cap_j[j]() * instance.OP_fix_j[j] + sum(instance.x_th_jt[j,t]() * instance.OP_var_j[j]for t in instance.t)
+        } for j in instance.j})
         solution["Variable Cost CHP's"]= sum([instance.mc_jt[j,t] * instance.x_th_jt[j,t]() - instance.sale_electricity_price_jt[j,t] * instance.x_el_jt[j,t]() for j in instance.j_chp for t in instance.t])
         solution["Fuel Costs"] = {j:sum([(instance.mc_jt[j,t]-instance.em_j[j]*instance.pco2/instance.n_th_jt[j,t]) * instance.x_th_jt[j,t]() for t in instance.t]) for j in instance.j}
+        print("Fuel Costs \n")
+        print({j: {
+            "em_j": instance.em_j[j],
+            "pco2": instance.pco2(),
+            # "n_th_jt": instance.n_th_jt[j,t](),
+            "Fuel Costs": sum([(instance.mc_jt[j,t]-instance.em_j[j]*instance.pco2/instance.n_th_jt[j,t]) * instance.x_th_jt[j,t]() for t in instance.t]),
+            # "n_th_jt": {t: instance.n_th_jt[j,t] for t in instance.t}
+            # "x_th_jt": {t: instance.x_th_jt[j,t]() for t in range(100,110)},
+            "mc_jt": {t: (instance.mc_jt[j,t]-instance.em_j[j]*instance.pco2/instance.n_th_jt[j,t]) * instance.x_th_jt[j,t]() for t in range(100,110)}
+        } for j in instance.j}) 
+        j1, j2 = "heat boiler natural gas", "Geothermal Heat Generator"
+        same = all(abs(instance.mc_jt[j1,t] - instance.mc_jt[j2,t]) < 1e-9 for t in instance.t)
+        print("mc_jt identical:", same)
+        diff = [instance.mc_jt[j1,t] - instance.mc_jt[j2,t] for t in instance.t]
+        print("max|diff|:", max(abs(d) for d in diff))
+        print("mean|diff|:", sum(abs(d) for d in diff)/len(diff))
+        print("#hours with diff:", sum(abs(d) > 1e-9 for d in diff))
         solution["MC"] = {j:[instance.mc_jt[j,t] for t in instance.t] for j in instance.j}
         solution["CO2 Costs"]= {j:sum([(instance.em_j[j]*instance.pco2/instance.n_th_jt[j,t]) * instance.x_th_jt[j,t]() for t in instance.t]) for j in instance.j}
+        print("CO2 Costs \n")
+        print({j: {
+            "em_j": instance.em_j[j],
+            "pco2": instance.pco2(),
+            # "n_th_jt": instance.n_th_jt[j,t](),
+            "CO2 Costs": sum([(instance.em_j[j]*instance.pco2/instance.n_th_jt[j,t]) * instance.x_th_jt[j,t]() for t in instance.t])
+        } for j in instance.j})
         solution["CO2 Price"] = instance.pco2()
         solution["emission factor"] = {j:instance.em_j[j] for j in instance.j}
         solution["emission factor heat storages"] = {hs:0 for hs in instance.j_hs}
@@ -229,6 +266,13 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
 
         solution["Anual Investment Cost (of existing power plants)"] = c_inv_stock
         solution["Anual Investment Cost (of existing heat storages)"] = {hs:instance.cap_hs[hs] * instance.IK_hs[hs] * instance.alpha_hs[hs] for hs in instance.j_hs}
+        print("Anual Investment Cost (of existing heat storages) \n")
+        print({hs: {
+            "cap_hs": instance.cap_hs[hs],
+            "IK_hs": instance.IK_hs[hs],
+            "alpha_hs": instance.alpha_hs[hs],
+            "Anual Investment Cost": instance.cap_hs[hs] * instance.IK_hs[hs] * instance.alpha_hs[hs]
+        } for hs in instance.j_hs})
         solution["Anual Investment Cost (of existing power plants and heat storages)"]={**solution["Anual Investment Cost (of existing power plants)"],
                  **solution["Anual Investment Cost (of existing heat storages)"],
                  }
@@ -258,8 +302,18 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
             print("#*100")
             solution["Heat Storage Technologies"] = list(instance.j_hs.value)
         solution["Unloading Heat Storage over year"] =  {hs:sum([instance.x_load_hs_t[hs,t]()*(-1) if (instance.x_load_hs_t[hs,t]() < 0) else 0.0 for t in instance.t]) for hs in instance.j_hs}
+        print("Unloading Heat Storage over year \n")
+        print({hs: {
+            "Unloading Heat Storage over year": solution["Unloading Heat Storage over year"][hs]
+        } for hs in instance.j_hs})
         solution["Revenue from Heat Storages"]  = {hs:0 for hs in instance.j_hs}
         solution["Operational Cost of Heat Storages"]= {hs:solution["HS-Capacities"][hs] * instance.OP_fix_hs[hs] for hs in instance.j_hs }
+        print("Operational Cost of Heat Storages \n")
+        print({hs: {
+            "HS-Capacities": solution["HS-Capacities"][hs],
+            "OP_fix_hs": instance.OP_fix_hs[hs],
+            "Operational Cost": solution["HS-Capacities"][hs] * instance.OP_fix_hs[hs]
+        } for hs in instance.j_hs})
         solution["Specific Capital Costs of installed Heat Storages"] = {hs:instance.IK_hs[hs] * instance.alpha_hs[hs] for hs in solution["HS-Capacities"].keys() if solution["HS-Capacities"][hs] !=0 }
         solution["Fuel Costs Heat Storages"] = {hs:0 for hs in instance.j_hs}
         solution["CO2 Costs Heat Storages"] = {hs:0 for hs in instance.j_hs}
@@ -317,6 +371,12 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
 #        solution["Full Load Hours Heat Storage"] = {hs: solution["Unloading Heat Storage over year"][hs]/solution["Installed Capacities Heat Storages"][hs] if solution["Installed Capacities Heat Storages"][hs]!=0 else 0 for hs in instance.j_hs}
         solution["Operation Hours"] = { j: int(sum(np.array(solution["Thermal Power Energymix"][j])>0)) for j in instance.j} 
         solution["Full Load Hours"] = { j: int(solution["Thermal Generation Mix"][j] / solution["Installed Capacities"][j]) if solution["Installed Capacities"][j]>0 else 0 for j in instance.j } 
+        print("Full Load Hours \n")
+        print({j: {
+            "Thermal Generation Mix": solution["Thermal Generation Mix"][j],
+            "Installed Capacities": solution["Installed Capacities"][j],
+            "Full Load Hours": solution["Full Load Hours"][j]
+        } for j in instance.j})
         #fix full load hours for heat pumps
         solution["Seasonal Performance Factor"] = { j: 0.0 for j in instance.j}
         solution["Coldstart Count"] = {}
@@ -370,6 +430,11 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
         solution["Coldstart Costs:"] = {**solution["Coldstart Costs"],**solution["Coldstart Costs Heat Storages"]}     
         
         solution["Full Load Hours Heat Storage"] = {hs: int(sum(np.array(solution["Unloading Heat Storage"][hs])>0)) for hs in instance.j_hs} 
+        print("Full Load Hours Heat Storage \n")
+        print({hs: {
+            "unloading": int(sum(np.array(solution["Unloading Heat Storage"][hs])>0)),
+            "loading": int(sum(np.array(solution["Loading Heat Storage"][hs])>0)),
+        } for hs in instance.j_hs})
         solution["Full Load Hours:"] = {**solution["Full Load Hours"],**solution["Full Load Hours Heat Storage"]}
         solution["Total Cost"] = {j:solution["Anual Investment Cost"][j]+solution["Anual Investment Cost (of existing power plants)"][j]+solution["Operational Cost"][j]+solution["Fuel Costs"][j] + solution["CO2 Costs"][j] + solution["Ramping Costs"][j] + solution["Coldstart Costs"][j] for j in instance.j  } 
         solution["Total Cost Heat Storage"] =  {hs:solution["Anual Investment Cost Heat Storage"][hs]+solution["Anual Investment Cost (of existing heat storages)"][hs]+solution["Operational Cost of Heat Storages"][hs]+solution["Fuel Costs Heat Storages"][hs] + solution["CO2 Costs Heat Storages"][hs] +solution["Ramping Costs Heat Storages"][hs] + solution["Coldstart Costs Heat Storages"][hs] for hs in instance.j_hs  } 
@@ -429,6 +494,13 @@ def save_sol_to_json (instance,results,inv_flag,path2solution = path2solution):
         solution["Total Thermal Generation"] = sum(solution["Thermal Generation Mix:"].values())
         
         solution["Total LCOH"] = (solution["Total Costs"] - solution["Total Revenue From Electricity"]) / solution["Total Heat Demand"]
+        print("Total LCOH \n")
+        print({
+            "Total Costs": solution["Total Costs"],
+            "Total Revenue From Electricity": solution["Total Revenue From Electricity"],
+            "Total Heat Demand": solution["Total Heat Demand"],
+            "Total LCOH": (solution["Total Costs"] - solution["Total Revenue From Electricity"]) / solution["Total Heat Demand"]
+        })
         
         solution["Source Temperature River"] = [instance.temp_river[t] for t in instance.t]
         solution["Source Temperature Waset Water"] = [instance.temp_waste_water[t] for t in instance.t]

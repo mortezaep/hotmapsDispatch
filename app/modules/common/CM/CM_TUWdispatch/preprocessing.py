@@ -173,6 +173,18 @@ def preprocessing(data, demand_f = 1, inv_flag = 0,selection=[[],[]]):
                                      data["em"][data["energy_carrier"][j]]*data["P_co2"] / \
                                       n_th_jt[j][t-1]+ \
                                           data["excess_heat_source_price"][j] * (1 - 1/n_th_jt[j][t-1] )
+            if t < 110 and t > 100:
+                print("j",j)
+                print("t",t)
+                print("n_th_jt[j][t-1]",n_th_jt[j][t-1])
+                if type(data["energy_carrier_prices"][data["energy_carrier"][j]]) == dict:
+                    print("data['energy_carrier_prices'][data['energy_carrier'][j]][j,t]",data["energy_carrier_prices"][data["energy_carrier"][j]][j,t])
+                else:
+                    print("data['energy_carrier_prices'][data['energy_carrier'][j]]",data["energy_carrier_prices"][data["energy_carrier"][j]])
+                print("data['em'][data['energy_carrier'][j]]",data["em"][data["energy_carrier"][j]])
+                print("data['P_co2']",data["P_co2"])
+                print("data['excess_heat_source_price'][j]",data["excess_heat_source_price"][j])
+                print(f"mc[{j},{t}] = {mc[j,t]}")
     pco2 =   data["P_co2"]                            
     mc_jt =                 {(key,t):mc[key,t] for t in range(1,8760+1) for key in tec}
     n_th_jt =                {(key,t):n_th_jt[key][t-1] for t in range(1,8760+1) for key in tec}
@@ -194,12 +206,15 @@ def preprocessing(data, demand_f = 1, inv_flag = 0,selection=[[],[]]):
 
     ir = data["interest_rate"]  # interest Rate
     q = 1+ir
+    print('ir',ir, 'q',q)
     alpha = {}
     for ix,val in data["LT"].items():
+        print('ix',ix,'val',val)
         if val == 0 or val != val:
             alpha[ix] = 1
         else:
             alpha[ix] =  ( q**val * ir) / ( q**val - 1)
+            print('alpha',alpha[ix])
 
     alpha_j =               {key:alpha[key] for key in tec}
 
