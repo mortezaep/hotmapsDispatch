@@ -39,36 +39,43 @@ def load_gt_performance_data(csv_path):
         # Read the CSV file
         df = pd.read_csv(full_path)
         
-        # Extract h_generation and e_production columns
+        # Extract h_generation, e_production, and e_consumption columns
         h_generation = df['h_generation'].values
         e_production = df['e_production'].values
+        e_consumption = df['e_consumption'].values
         
         # Sort by h_generation to ensure proper ordering
         sorted_indices = np.argsort(h_generation)
         h_generation = h_generation[sorted_indices]
         e_production = e_production[sorted_indices]
+        e_consumption = e_consumption[sorted_indices]
         
         # Create piecewise linear segments
-        # Each segment is defined by breakpoints (h, e)
+        # Each segment is defined by breakpoints (h, e_prod, e_cons)
         breakpoints_h = h_generation.tolist()
-        breakpoints_e = e_production.tolist()
+        breakpoints_e_prod = e_production.tolist()
+        breakpoints_e_cons = e_consumption.tolist()
         
         print(f"*****************\nLoaded GT performance data from {csv_path}")
         print(f"Using piecewise linear interpolation with {len(breakpoints_h)} breakpoints")
         print(f"h_generation range: [{h_generation.min():.3f}, {h_generation.max():.3f}]")
         print(f"e_production range: [{e_production.min():.6f}, {e_production.max():.6f}]")
+        print(f"e_consumption range: [{e_consumption.min():.6f}, {e_consumption.max():.6f}]")
         print("Breakpoints:")
-        for i, (h, e) in enumerate(zip(breakpoints_h, breakpoints_e)):
-            print(f"  [{i}] h={h:.3f} -> e={e:.6f}")
+        for i, (h, ep, ec) in enumerate(zip(breakpoints_h, breakpoints_e_prod, breakpoints_e_cons)):
+            print(f"  [{i}] h={h:.3f} -> e_prod={ep:.6f}, e_cons={ec:.6f}")
         print("*****************")
         
         return {
             'breakpoints_h': breakpoints_h,
-            'breakpoints_e': breakpoints_e,
+            'breakpoints_e_prod': breakpoints_e_prod,
+            'breakpoints_e_cons': breakpoints_e_cons,
             'h_min': h_generation.min(),
             'h_max': h_generation.max(),
-            'e_min': e_production.min(),
-            'e_max': e_production.max()
+            'e_prod_min': e_production.min(),
+            'e_prod_max': e_production.max(),
+            'e_cons_min': e_consumption.min(),
+            'e_cons_max': e_consumption.max()
         }
     except Exception as e:
         print(f"Warning: Could not load GT performance data from {csv_path}: {e}")
@@ -171,6 +178,9 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
 #     m.Cap_nom_j = pe.Var(m.j,within=pe.NonNegativeReals)
     m.x_el_jt = pe.Var(m.j,m.t,within=pe.NonNegativeReals)
 #     m.P_el_max = pe.Var(within=pe.NonNegativeReals)
+    
+    # Variable for electricity consumption (for geothermal from CSV)
+    m.x_el_cons_jt = pe.Var(m.j,m.t,within=pe.NonNegativeReals)
 
     m.x_load_hs_t = pe.Var(m.j_hs,m.t,within=pe.Reals)
 #    m.x_unload_hs_t = pe.Var(m.j_hs,m.t,within=pe.NonNegativeReals)
@@ -211,13 +221,14 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
     if gt_perf_data is not None and 'breakpoints_h' in gt_perf_data:
         # Store breakpoints for piecewise linear interpolation
         breakpoints_h = gt_perf_data['breakpoints_h']
-        breakpoints_e = gt_perf_data['breakpoints_e']
+        breakpoints_e_prod = gt_perf_data['breakpoints_e_prod']
+        breakpoints_e_cons = gt_perf_data['breakpoints_e_cons']
         n_segments = len(breakpoints_h) - 1
         
         # Create index set for segments
         m.pw_segments = pe.RangeSet(0, n_segments - 1)
         
-        # Lambda variables for convex combination (SOS2) - ONLY for gas turbines
+        # Lambda variables for convex combination (SOS2) - ONLY for geothermal
         m.pw_lambda_jt = pe.Var(m.j_gt, m.t, pe.RangeSet(0, n_segments), 
                                  within=pe.NonNegativeReals, bounds=(0, 1))
         
@@ -235,11 +246,25 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
                                           for i in range(n_segments + 1))
         m.pw_h_convex = pe.Constraint(m.j_gt, m.t, rule=pw_h_convex_rule)
         
-        # x_el_jt is convex combination of breakpoint e values
-        def pw_e_convex_rule(m, j, t):
-            return m.x_el_jt[j, t] == sum(m.pw_lambda_jt[j, t, i] * breakpoints_e[i] 
+        # x_el_jt (e_production) is convex combination of breakpoint e_prod values
+        def pw_e_prod_convex_rule(m, j, t):
+            return m.x_el_jt[j, t] == sum(m.pw_lambda_jt[j, t, i] * breakpoints_e_prod[i] 
                                           for i in range(n_segments + 1))
-        m.pw_e_convex = pe.Constraint(m.j_gt, m.t, rule=pw_e_convex_rule)
+        m.pw_e_prod_convex = pe.Constraint(m.j_gt, m.t, rule=pw_e_prod_convex_rule)
+        
+        # x_el_cons_jt (e_consumption) is convex combination of breakpoint e_cons values
+        def pw_e_cons_convex_rule(m, j, t):
+            return m.x_el_cons_jt[j, t] == sum(m.pw_lambda_jt[j, t, i] * breakpoints_e_cons[i] 
+                                               for i in range(n_segments + 1))
+        m.pw_e_cons_convex = pe.Constraint(m.j_gt, m.t, rule=pw_e_cons_convex_rule)
+        
+        # Set e_consumption to 0 for non-geothermal generators
+        def non_gt_e_cons_rule(m, j, t):
+            if j not in m.j_gt:
+                return m.x_el_cons_jt[j, t] == 0
+            else:
+                return pe.Constraint.Skip
+        m.non_gt_e_cons = pe.Constraint(m.j, m.t, rule=non_gt_e_cons_rule)
     else:
         # Fallback: standard constraint for gas turbines
         def gen_el_jt_rule(m, j, t):
@@ -435,9 +460,18 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
                        sum([m.Cap_hs[hs] * m.OP_fix_hs[hs] for hs in m.j_hs])
 
         c_op_var = sum([m.x_th_jt[j,t]* m.OP_var_j[j] for j in m.j for t in m.t])
-        c_var= sum([(m.mc_jt[j,t] * (0.1 if j in m.j_gt else 1.0)) * m.x_th_jt[j,t] for j in m.j for t in m.t])  #
+        
+        # Variable cost with interpolated e_consumption for geothermal
+        if gt_perf_data is not None and 'breakpoints_h' in gt_perf_data:
+            # For geothermal: use interpolated e_consumption from CSV
+            # For others: use 1.0 multiplier
+            c_var = sum([m.mc_jt[j,t] * m.x_el_cons_jt[j,t] for j in m.j_gt for t in m.t]) + \
+                    sum([m.mc_jt[j,t] * m.x_th_jt[j,t] for j in m.j if j not in m.j_gt for t in m.t])
+        else:
+            # Fallback to old method if CSV not loaded
+            c_var = sum([(m.mc_jt[j,t] * (0.1 if j in m.j_gt else 1.0)) * m.x_th_jt[j,t] for j in m.j for t in m.t])
+        
 #        c_var_chp = sum([m.mc_jt[j,t] * m.x_th_jt[j,t] - m.sale_electricity_price_jt[j,t] * m.x_el_jt[j,t] for j in m.j_chp for t in m.t])
-        c_var = c_var
         c_peak_el = 0.0#m.P_el_max*10000
         c_ramp = sum ([m.ramp_jt[j,t] * m.c_ramp_j[j] for j in m.j for t in m.t]) 
         c_cold = sum([(m.coldstart_jt[j,t]*m.c_coldstart_j[j]) for j in m.j for t in m.t]) #Counts up coldstarts and multiplies with Coldstart cost
