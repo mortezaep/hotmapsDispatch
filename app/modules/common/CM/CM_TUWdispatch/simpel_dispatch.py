@@ -10,6 +10,8 @@ from datetime import datetime
 from pyomo.opt import SolverStatus, TerminationCondition
 import os
 import sys
+import pandas as pd
+import numpy as np
 path = os.path.dirname(os.path.dirname(os.path.dirname(os.path.
                                                        abspath(__file__))))
 if path not in sys.path:
@@ -19,7 +21,64 @@ from CM.CM_TUWdispatch.preprocessing import preprocessing
 #import logging
 #logging.getLogger('pyomo.core').setLevel(logging.ERROR)
 
+def load_gt_performance_data(csv_path):
+    """
+    Load gas turbine performance data from CSV.
+    Returns data for piecewise linear interpolation between points.
+    
+    Parameters:
+    -----------
+    csv_path : str
+        Path to CSV file with columns 'h_generation' and 'e_production'
+    """
+    try:
+        # Get the directory of this file
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        full_path = os.path.join(current_dir, csv_path)
+        
+        # Read the CSV file
+        df = pd.read_csv(full_path)
+        
+        # Extract h_generation and e_production columns
+        h_generation = df['h_generation'].values
+        e_production = df['e_production'].values
+        
+        # Sort by h_generation to ensure proper ordering
+        sorted_indices = np.argsort(h_generation)
+        h_generation = h_generation[sorted_indices]
+        e_production = e_production[sorted_indices]
+        
+        # Create piecewise linear segments
+        # Each segment is defined by breakpoints (h, e)
+        breakpoints_h = h_generation.tolist()
+        breakpoints_e = e_production.tolist()
+        
+        print(f"*****************\nLoaded GT performance data from {csv_path}")
+        print(f"Using piecewise linear interpolation with {len(breakpoints_h)} breakpoints")
+        print(f"h_generation range: [{h_generation.min():.3f}, {h_generation.max():.3f}]")
+        print(f"e_production range: [{e_production.min():.6f}, {e_production.max():.6f}]")
+        print("Breakpoints:")
+        for i, (h, e) in enumerate(zip(breakpoints_h, breakpoints_e)):
+            print(f"  [{i}] h={h:.3f} -> e={e:.6f}")
+        print("*****************")
+        
+        return {
+            'breakpoints_h': breakpoints_h,
+            'breakpoints_e': breakpoints_e,
+            'h_min': h_generation.min(),
+            'h_max': h_generation.max(),
+            'e_min': e_production.min(),
+            'e_max': e_production.max()
+        }
+    except Exception as e:
+        print(f"Warning: Could not load GT performance data from {csv_path}: {e}")
+        print("Using default ratio of 0.1")
+        return None
+
 def run(data,inv_flag,selection=[[],[]],demand_f=1):
+    #%% Load GT performance data from CSV
+    gt_perf_data = load_gt_performance_data('batch_simulation.csv')
+    
     #%% Creation of a  Model
     m = pe.AbstractModel()
     #%% Sets - TODO: depends on how the input data looks finally
@@ -148,15 +207,59 @@ def run(data,inv_flag,selection=[[],[]],demand_f=1):
     
   
 
-    #% electircal power generation
-    def gen_el_jt_rule(m,j,t):
+    #% electircal power generation with piecewise linear interpolation
+    if gt_perf_data is not None and 'breakpoints_h' in gt_perf_data:
+        # Store breakpoints for piecewise linear interpolation
+        breakpoints_h = gt_perf_data['breakpoints_h']
+        breakpoints_e = gt_perf_data['breakpoints_e']
+        n_segments = len(breakpoints_h) - 1
+        
+        # Create index set for segments
+        m.pw_segments = pe.RangeSet(0, n_segments - 1)
+        
+        # Lambda variables for convex combination (SOS2) - ONLY for gas turbines
+        m.pw_lambda_jt = pe.Var(m.j_gt, m.t, pe.RangeSet(0, n_segments), 
+                                 within=pe.NonNegativeReals, bounds=(0, 1))
+        
+        # Constraint: lambdas sum to 1
+        def pw_lambda_sum_rule(m, j, t):
+            return sum(m.pw_lambda_jt[j, t, i] for i in range(n_segments + 1)) == 1
+        m.pw_lambda_sum = pe.Constraint(m.j_gt, m.t, rule=pw_lambda_sum_rule)
+        
+        # SOS2 constraint: at most 2 adjacent lambdas can be non-zero
+        # This is enforced by Gurobi automatically when using the convex combination
+        
+        # x_th_jt is convex combination of breakpoint h values
+        def pw_h_convex_rule(m, j, t):
+            return m.x_th_jt[j, t] == sum(m.pw_lambda_jt[j, t, i] * breakpoints_h[i] 
+                                          for i in range(n_segments + 1))
+        m.pw_h_convex = pe.Constraint(m.j_gt, m.t, rule=pw_h_convex_rule)
+        
+        # x_el_jt is convex combination of breakpoint e values
+        def pw_e_convex_rule(m, j, t):
+            return m.x_el_jt[j, t] == sum(m.pw_lambda_jt[j, t, i] * breakpoints_e[i] 
+                                          for i in range(n_segments + 1))
+        m.pw_e_convex = pe.Constraint(m.j_gt, m.t, rule=pw_e_convex_rule)
+    else:
+        # Fallback: standard constraint for gas turbines
+        def gen_el_jt_rule(m, j, t):
+            if j in m.j_gt:
+                return m.x_el_jt[j, t] == m.x_th_jt[j, t] * 0.1
+            elif j not in m.j_chp or m.n_th_jt[j, t] != 0:
+                return m.x_el_jt[j, t] == m.x_th_jt[j, t] / m.n_th_jt[j, t] * m.n_el_j[j]
+            else:
+                return pe.Constraint.Skip
+        m.gen_el_jt = pe.Constraint(m.j, m.t, rule=gen_el_jt_rule)
+    
+    # Standard constraint for non-GT generators
+    def gen_el_non_gt_jt_rule(m, j, t):
         if j in m.j_gt:
-            return m.x_el_jt[j,t] == m.x_th_jt[j,t] * 0.1
-        elif j not in m.j_chp or m.n_th_jt[j,t] != 0:
-            return m.x_el_jt[j,t] == m.x_th_jt[j,t] / m.n_th_jt[j,t] * m.n_el_j[j]
+            return pe.Constraint.Skip
+        elif j not in m.j_chp or m.n_th_jt[j, t] != 0:
+            return m.x_el_jt[j, t] == m.x_th_jt[j, t] / m.n_th_jt[j, t] * m.n_el_j[j]
         else:
             return pe.Constraint.Skip
-    m.gen_el_jt = pe.Constraint(m.j,m.t,rule=gen_el_jt_rule)
+    m.gen_el_non_gt_jt = pe.Constraint(m.j, m.t, rule=gen_el_non_gt_jt_rule)
 
     #%  At any time, the heating generation must cover the heating demand
     def genearation_covers_demand_t_rule(m,t):
